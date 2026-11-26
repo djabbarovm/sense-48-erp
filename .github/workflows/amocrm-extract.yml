@@ -21,6 +21,10 @@ jobs:
       max-parallel: 1   # по очереди: у amoCRM лимит запросов на весь аккаунт
       matrix:
         include:
+          # Rooftop за последние 6 месяцев (по дате создания сделки, окно считается от даты запуска)
+          - scope: rooftop-6m
+            pipelines: '10416130,10063610,10063774,11309210'
+            since_months: '6'
           # ORDO/Piramit: apartments, Call центр, привлечение арендаторов, услуги арендаторам, собственники, Clients
           - scope: ordo
             pipelines: '10848598,11292122,11273034,11292090,11292150,10848606'
@@ -47,6 +51,8 @@ jobs:
           AMOCRM_DOMAIN: ${{ secrets.AMOCRM_DOMAIN }}
           # Область выгрузки — воронки этого бизнеса (см. matrix). Пусто — весь аккаунт.
           AMOCRM_PIPELINES: ${{ matrix.pipelines }}
+          # Период: только сделки, созданные за последние N месяцев. Пусто — вся история.
+          AMOCRM_SINCE_MONTHS: ${{ matrix.since_months }}
         run: pnpm --filter @finance-os/db exec tsx "$GITHUB_WORKSPACE/scripts/amocrm-extract.ts"
       - name: Собрать XLSX из csv/
         if: always()

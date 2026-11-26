@@ -41,6 +41,11 @@ export interface ExtractOptions {
    * с оставшимися сделками. Пусто — весь аккаунт.
    */
   pipelineIds?: number[];
+  /**
+   * Период: только сделки, созданные не раньше этого момента (epoch-секунды, UTC). Связанные
+   * контакты, компании, задачи, примечания и события отбираются по оставшимся сделкам. Пусто — вся история.
+   */
+  createdFrom?: number;
 }
 
 export interface EntityVolume {
@@ -356,9 +361,16 @@ export async function runAmoExtract(client: AmoCrmClient, token: string, options
     notes.push('События (история стадий) не выгружались (withEvents=false).');
   }
 
-  // ── область выгрузки: только выбранные воронки ──
+  // ── область выгрузки: выбранные воронки и/или период создания сделки ──
+  const createdFrom = options.createdFrom ?? null;
   if (scope) {
-    leadsRaw.items = leadsRaw.items.filter((l) => l.pipeline_id != null && scope.has(l.pipeline_id));
+    const outside = allPipelines.filter((p) => !scope.has(p.id));
+    if (outside.length) notes.push(`Воронки аккаунта вне области (не выгружались): ${outside.map((p) => `«${p.name}» (${p.id})`).join(', ')}.`);
+  }
+  if (scope || createdFrom != null) {
+    leadsRaw.items = leadsRaw.items.filter((l) =>
+      (!scope || (l.pipeline_id != null && scope.has(l.pipeline_id)))
+      && (createdFrom == null || (l.created_at != null && l.created_at >= createdFrom)));
     const leadIds = new Set(leadsRaw.items.map((l) => l.id));
     const contactIds = new Set(leadsRaw.items.flatMap((l) => (l._embedded?.contacts ?? []).map((c) => c.id)));
     const companyIds = new Set(leadsRaw.items.flatMap((l) => (l._embedded?.companies ?? []).map((c) => c.id)));
@@ -371,7 +383,11 @@ export async function runAmoExtract(client: AmoCrmClient, token: string, options
     notesLeads.items = notesLeads.items.filter((n) => n.entity_id != null && leadIds.has(n.entity_id));
     notesContacts.items = notesContacts.items.filter((n) => n.entity_id != null && contactIds.has(n.entity_id));
     eventsRaw.items = eventsRaw.items.filter((e) => (e.entity_type ?? 'lead') === 'lead' && e.entity_id != null && leadIds.has(e.entity_id));
-    notes.push(`Область выгрузки: только воронки ${pipelines.map((p) => `«${p.name}»`).join(', ')}. Контакты, компании, задачи, примечания и события — только связанные с их сделками.`);
+    const what = [
+      scope ? `воронки ${pipelines.map((p) => `«${p.name}»`).join(', ')}` : null,
+      createdFrom != null ? `сделки, созданные с ${isoUtc(createdFrom)?.slice(0, 10)}` : null,
+    ].filter(Boolean).join('; ');
+    notes.push(`Область выгрузки: ${what}. Контакты, компании, задачи, примечания и события — только связанные с этими сделками.`);
   }
 
   // ── нормализация сделок ──
@@ -646,7 +662,10 @@ export async function runAmoExtract(client: AmoCrmClient, token: string, options
   const open = deals.filter((d) => d.is_open).length;
   const summary: Record<string, string | number> = {
     account: account ? `${account.name} (${account.subdomain})` : '—',
-    scope: scope ? `только воронки: ${pipelines.map((p) => p.name).join(', ')}` : 'весь аккаунт',
+    scope: [
+      scope ? `только воронки: ${pipelines.map((p) => p.name).join(', ')}` : 'весь аккаунт',
+      createdFrom != null ? `сделки, созданные с ${isoUtc(createdFrom)?.slice(0, 10)}` : 'вся история',
+    ].join('; '),
     generated_at: syncedAt,
     users: users.length,
     pipelines: pipelines.length,

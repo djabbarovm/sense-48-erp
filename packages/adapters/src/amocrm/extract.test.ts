@@ -256,3 +256,37 @@ describe('amoCRM extract — область по воронкам и счёт о
     expect(eventQueries).toContain('lead_status_changed'); // история стадий берётся фильтром по типу
   });
 });
+
+describe('amoCRM extract — период по дате создания сделки', () => {
+  const body = (obj: unknown) => new Response(JSON.stringify(obj), { status: 200, headers: { 'content-type': 'application/json' } });
+  const fetchImpl = (async (input: string) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/api/v4/account')) return body({ id: 1, name: 'X', subdomain: 'x' });
+    if (path.endsWith('/api/v4/users')) return body({ _embedded: { users: [{ id: 1, name: 'U' }] } });
+    if (path.endsWith('/api/v4/leads/pipelines')) return body({ _embedded: { pipelines: [
+      { id: 100, name: 'RoofTop Hall', sort: 1, _embedded: { statuses: [{ id: 1000, name: 'Неразобранное', sort: 1 }] } },
+      { id: 300, name: 'Sense48', sort: 2, _embedded: { statuses: [{ id: 3000, name: 'Неразобранное', sort: 1 }] } },
+    ] } });
+    if (path.includes('/custom_fields')) return body({ _embedded: { custom_fields: [] } });
+    if (path.endsWith('/api/v4/leads')) return body({ _embedded: { leads: [
+      { id: 1, pipeline_id: 100, status_id: 1000, created_at: 1700000000, _embedded: { contacts: [{ id: 9 }] } }, // старая
+      { id: 2, pipeline_id: 100, status_id: 1000, created_at: 1800000000, _embedded: { contacts: [{ id: 10 }] } }, // в периоде
+      { id: 3, pipeline_id: 300, status_id: 3000, created_at: 1800000000 }, // в периоде, чужая воронка
+    ] } });
+    if (path.endsWith('/api/v4/contacts')) return body({ _embedded: { contacts: [{ id: 9, name: 'Старый' }, { id: 10, name: 'Новый' }] } });
+    return new Response(null, { status: 204 });
+  }) as unknown as typeof fetch;
+
+  it('оставляет только сделки, созданные не раньше createdFrom, и их контакты', async () => {
+    const x = await runAmoExtract(new AmoCrmClient({ subdomain: 'x', fetchImpl }), 't', { pipelineIds: [100], createdFrom: 1750000000 });
+    expect(x.deals.map((d) => d.lead_id)).toEqual([2]);
+    expect(x.summary['contacts_total']).toBe(1);
+    expect(String(x.summary['scope'])).toContain('сделки, созданные с');
+    expect(x.notes.some((n) => n.includes('вне области') && n.includes('Sense48'))).toBe(true);
+  });
+
+  it('период без области воронок фильтрует весь аккаунт', async () => {
+    const x = await runAmoExtract(new AmoCrmClient({ subdomain: 'x', fetchImpl }), 't', { createdFrom: 1750000000 });
+    expect(x.deals.map((d) => d.lead_id).sort()).toEqual([2, 3]);
+  });
+});

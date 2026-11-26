@@ -76,8 +76,23 @@ async function main() {
   // артефакта. Если аккаунт огромный и раздел не успел — он помечается PARTIAL, пакет всё равно отдаётся.
   // AMOCRM_PIPELINES — id воронок через запятую (область выгрузки, например только ORDO); пусто — весь аккаунт.
   const pipelineIds = (process.env.AMOCRM_PIPELINES ?? '').split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
-  if (pipelineIds.length) console.log(`  область: воронки ${pipelineIds.join(', ')}\n`);
-  const extract = await runAmoExtract(client, cfg.accessToken, { budgetMs: 20 * 60 * 1000, ...(pipelineIds.length ? { pipelineIds } : {}) });
+  if (pipelineIds.length) console.log(`  область: воронки ${pipelineIds.join(', ')}`);
+  // AMOCRM_SINCE_MONTHS — только сделки, созданные за последние N месяцев (скользящее окно от даты запуска).
+  const sinceMonths = Number(process.env.AMOCRM_SINCE_MONTHS ?? '');
+  let createdFrom: number | undefined;
+  if (Number.isInteger(sinceMonths) && sinceMonths > 0) {
+    const d = new Date();
+    d.setUTCMonth(d.getUTCMonth() - sinceMonths);
+    d.setUTCHours(0, 0, 0, 0);
+    createdFrom = Math.floor(d.getTime() / 1000);
+    console.log(`  период: сделки, созданные с ${d.toISOString().slice(0, 10)} (последние ${sinceMonths} мес.)`);
+  }
+  console.log('');
+  const extract = await runAmoExtract(client, cfg.accessToken, {
+    budgetMs: 20 * 60 * 1000,
+    ...(pipelineIds.length ? { pipelineIds } : {}),
+    ...(createdFrom != null ? { createdFrom } : {}),
+  });
   const tables = buildAmoTables(extract);
 
   await rm(OUT_DIR, { recursive: true, force: true });
@@ -90,6 +105,9 @@ async function main() {
   console.log(`  ${join('scripts', 'out', 'amocrm-extract')}/`);
   console.log(`  · amocrm-extract.json  · README.md  · csv/ (${tables.length} таблиц)`);
   console.log(`\nСделок: ${extract.summary['deals_total']} · воронок: ${extract.summary['pipelines']} · история стадий: ${extract.summary['stage_history_events']} событий`);
+  console.log(`Выиграно: ${extract.summary['deals_won']} · проиграно: ${extract.summary['deals_lost']} · в работе: ${extract.summary['deals_open']}`);
+  for (const v of extract.volumes) console.log(`  ${v.entity}: ${v.count} (${v.availability})`);
+  for (const n of extract.notes) console.log(`  ! ${n}`);
 }
 
 main().catch((e) => {
